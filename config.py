@@ -1,8 +1,8 @@
 """
 ACID-FTS Framework - Central Configuration Module
 =================================================
-Adaptive Causal-Informed and Domain-Constrained Fuzzy Time Series (ACID-FTS):
-A Multi-Horizon Forecasting and Uncertainty Quantification Framework for Forest Fire Regimes.
+Adaptive Causal-Informed and Domain-Constrained Fuzzy Time Series Forecasting
+with Online Meta-Fusion and Conformal Risk Calibration for Wildfire Management.
 
 Defines spatial study regions (Bandhavgarh, Similipal, Chamba), strict chronological
 partitions (D_train, D_cal, D_test), the 26 core multi-sensor variables (expanded

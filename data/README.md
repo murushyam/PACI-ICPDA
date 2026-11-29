@@ -1,10 +1,10 @@
-# ACID-FTS Cleaned Multi-Horizon Wildfire Benchmark Dataset (Bandhavgarh, Similipal & Chamba, 2019–2025)
+# Cleaned Multi-Horizon Wildfire Benchmark Dataset (Bandhavgarh, Similipal & Chamba, 2019–2025)
 
 Cleaned, unit-verified, analysis-ready daily spatiotemporal datasets supporting the study:
 
-> **Adaptive Causal-Informed and Domain-Constrained Fuzzy Time Series Forecasting for Multi-Horizon Forest Fire Danger and Extremes (ACID-FTS)**  
-> **Authors**: M. S. Shyam Sunder, Sibarama Panigrahi, and Bhishma Tyagi  
-> **Affiliation**: National Institute of Technology Rourkela, Odisha, India  
+> **Adaptive Causal-Informed and Domain-Constrained Fuzzy Time Series Forecasting with Online Meta-Fusion and Conformal Risk Calibration for Wildfire Management**  
+> **Authors**: M. S. Shyam Sunder ([0000-0002-9964-6199](https://orcid.org/0000-0002-9964-6199)), Sibarama Panigrahi\* ([0000-0002-1409-3856](https://orcid.org/0000-0002-1409-3856), Submitting Corresponding Author), and Bhishma Tyagi\* ([0000-0001-9210-383X](https://orcid.org/0000-0001-9210-383X), Corresponding Author)  
+> **Affiliation**: National Institute of Technology Rourkela, Rourkela 769008, Odisha, India  
 > **Zenodo DOI**: [https://doi.org/10.5281/zenodo.24341460](https://doi.org/10.5281/zenodo.24341460)  
 > **Source Code Repository**: [https://github.com/murushyam/acid-fts](https://github.com/murushyam/acid-fts)
 
@@ -24,12 +24,12 @@ This repository provides standardized, zero-leakage daily benchmark datasets (27
 
 ## 2. Chronological Partitioning Protocol
 
-Each CSV file includes an explicit `partition` column enforcing zero temporal data leakage across the seven phases of ACID-FTS:
+Each CSV file includes an explicit `partition` column enforcing zero temporal data leakage across all seven phases:
 
-- **`D_train` (`2019-01-01` to `2022-06-30`)**: Training partition used for feature standardization (`z`-score), VMD–Fuzzy interval clustering, causal parent discovery, propensity score estimation, and base model fitting (Phases 1–4).
-- **`D_cal` (`2022-07-01` to `2023-06-30`)**: Held-out calibration partition used for Phase 5 dynamic model routing, Phase 6 forecast-origin residual meta-stacking training, and Phase 7 split-conformal quantile estimation.
-- **`D_test` (`2023-07-01` to `2024-07-31` / `2025-08-01`)**: Strictly unseen prospective holdout evaluation partition.
-- **`D_proj` (up to `2028-06-29`)**: 1,095-day climatological analog projection window used in Phase 7 long-term risk outlook evaluation.
+- **`D_train` (`2019-01-01` to `2022-06-30`)**: Training partition used for feature standardization (`z`-score), VMD–Fuzzy interval clustering, causal parent discovery, propensity score estimation, 4D spatial fuel-receptivity priors, and base model fitting (Phases 1–4).
+- **`D_cal` (`2022-07-01` to `2023-06-30`)**: Held-out calibration partition used for Phase 5 dynamic model routing (`M*(Y, W)`), Phase 6 walk-forward warmup, and Phase 7 residual distribution selection.
+- **`D_test` (`2023-07-01` to `2024-07-31` / `2025-08-01`)**: Strictly unseen prospective holdout evaluation partition (`N = 909` in Bandhavgarh, `N = 762` in Similipal, `N = 944` in Chamba).
+- **`D_proj` (up to `2028-06-29`)**: Multi-year recursive state rollout and climatological analog projection window.
 
 ---
 

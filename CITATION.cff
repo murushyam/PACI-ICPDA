@@ -1,0 +1,33 @@
+cff-version: 1.2.0
+message: "If you use this software or benchmark dataset, please cite it using the metadata below."
+title: "Adaptive Causal-Informed and Domain-Constrained Fuzzy Time Series Forecasting with Online Meta-Fusion and Conformal Risk Calibration for Wildfire Management"
+type: software
+license: MIT
+repository-code: "https://github.com/murushyam/acid-fts"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.24341460"
+    description: "Zenodo Open Benchmark Dataset Archive"
+authors:
+  - family-names: "Shyam Sunder"
+    given-names: "M. S."
+    email: "521er1012@nitrkl.ac.in"
+    affiliation: "Department of Earth and Atmospheric Sciences, National Institute of Technology Rourkela, Odisha, India"
+    orcid: "https://orcid.org/0000-0002-9964-6199"
+  - family-names: "Panigrahi"
+    given-names: "Sibarama"
+    email: "panigrahis@nitrkl.ac.in"
+    affiliation: "Department of Computer Science and Engineering, National Institute of Technology Rourkela, Odisha, India"
+    orcid: "https://orcid.org/0000-0002-1409-3856"
+  - family-names: "Tyagi"
+    given-names: "Bhishma"
+    email: "tyagib@nitrkl.ac.in"
+    affiliation: "Department of Earth and Atmospheric Sciences, National Institute of Technology Rourkela, Odisha, India"
+    orcid: "https://orcid.org/0000-0001-9210-383X"
+keywords:
+  - "wildfire risk forecasting"
+  - "causal online meta-fusion"
+  - "fuzzy time series"
+  - "adaptive conformal inference"
+  - "asymmetric loss optimization"
+  - "spatial susceptibility mapping"

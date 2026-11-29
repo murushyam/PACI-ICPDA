@@ -39,11 +39,13 @@ optuna_studies/
 *.nc
 *.tif
 
-# Explicitly track the cleaned regional benchmark datasets in data/
+# Explicitly track the cleaned regional benchmark datasets in data/ and README Graphical Abstract
 !data/
 !data/*.h5
 !data/*.csv
 !data/README.md
+!assets/
+!assets/GraphicalAbstract.png
 
 # Python Bytecode & Environments
 __pycache__/

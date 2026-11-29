@@ -71,10 +71,10 @@ def run_acid_fts_pipeline(region_key=config.DEFAULT_REGION, lags=None, save_outp
         # Phase 5: Unified Multi-Target Candidate & Dynamic Best Model Routing M*(Y, L)
         p5_preds, df_m5 = run_phase_5(splits, candidate_pool, lag)
 
-        # Phase 6: Adaptive Residual Meta-Stacking with Physical Domain Enforcement
-        p6_preds, df_m6 = run_phase_6(splits, p5_preds, lag)
+        # Phase 6: Multi-Window Causal Online Adaptive Meta-Fusion (MW-COAMF)
+        p6_preds, df_m6 = run_phase_6(splits, p5_preds, lag, candidate_pool=candidate_pool)
 
-        # Phase 7: Bounded Conformal Calibration, 1095-Day Analog Projections & Wilcoxon Test
+        # Phase 7: 1-Step Causal Bounded Conformal Calibration, 1095-Day Analog Projections & Wilcoxon Test
         p7_out = run_phase_7(df, splits, p1_preds, p6_preds, lag)
 
         df_lag_metrics = pd.concat([df_m1, df_m2, df_m3, df_m4, df_m5, df_m6], ignore_index=True)

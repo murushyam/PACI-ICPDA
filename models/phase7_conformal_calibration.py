@@ -1,17 +1,17 @@
 """
-ACID-FTS Framework - Phase 7: Bounded Conformal Calibration, Analog Projections & Statistical Validation
-========================================================================================================
-Implements Algorithms 7-8 and Equations (28)-(36) of the manuscript:
+ACID-FTS Framework - Phase 7: 1-Step Causal Bounded Conformal Calibration & Projections
+=======================================================================================
+Implements Algorithm 4 and Equations (18)-(24) of the EAAI manuscript:
 1. Residual Distribution Diagnostics via Kolmogorov-Smirnov (D_KS) goodness-of-fit
-   testing across Gaussian KDE (Eq. 28), Skew-Normal (Eq. 29), and Normal fits (Eq. 30).
-2. Finite-Sample Split-Conformal Quantile Calibration on D_cal (Eq. 31):
-   q_hat_alpha = Quantile(S_cal, ceil((N_cal + 1)(1 - alpha)) / N_cal).
-3. Physically Bounded Conformal Prediction Intervals (Eq. 32):
-   C_{t+L}^{(alpha)} = [max(0, y_hat_{t+L} - q_hat_alpha), y_hat_{t+L} + q_hat_alpha].
-4. Probabilistic Interval Evaluation: PICP (Eq. 33), PINAW (Eq. 34), and ACE (Eq. 35).
-5. 1095-Day Climatological Analog Multi-Year Projection with Monthly-to-Daily
-   Temporal Disaggregation (Algorithm 8, Eq. 36).
-6. Non-Parametric Paired Wilcoxon Signed-Rank Hypothesis Testing across horizons.
+   testing across Gaussian KDE, Skew-Normal, and Normal fits.
+2. 1-Step Causal Adaptive Conformal Inference (ACI) over rolling nonconformity scores:
+   - Updates effective miscoverage alpha_t using strictly realized s = t - 1 feedback:
+     alpha_t = clip(alpha_{t-1} + gamma * (alpha - err_{t-1}), 0.001, alpha_cap).
+   - Computes finite-sample quantile q_hat_t = Quantile(S_pool, ceil((N_p + 1)(1 - alpha_t)) / N_p).
+3. Physically Bounded Conformal Prediction Intervals on [0, inf):
+   C_t^{(alpha)} = [max(0, y_hat_t - q_hat_t), max(0, y_hat_t + q_hat_t)].
+4. Probabilistic Interval Evaluation: PICP, PINAW, ACE, and AWD.
+5. 1095-Day Climatological Analog Multi-Year Projection and Paired Wilcoxon Testing.
 """
 
 import numpy as np
@@ -23,21 +23,19 @@ from utils.metrics import compute_conformal_metrics
 
 def select_best_residual_distribution(residuals):
     """
-    Equations (28)-(30): Evaluates Gaussian Kernel Density Estimation (KDE),
-    Parametric Skew-Normal, and Symmetric Gaussian distributions against the
-    empirical residual CDF F_n(s) via the Kolmogorov-Smirnov statistic D_KS.
+    Evaluates Gaussian Kernel Density Estimation (KDE), Parametric Skew-Normal,
+    and Symmetric Gaussian distributions against empirical residual CDF F_n(s)
+    via Kolmogorov-Smirnov statistic D_KS.
     """
     res = np.asarray(residuals, dtype=np.float64)
     res_sorted = np.sort(res)
-    n = len(res_sorted)
+    n = max(len(res_sorted), 1)
     emp_cdf = np.arange(1, n + 1) / float(n)
 
-    # 1. Normal Fit
     mu_norm, std_norm = stats.norm.fit(res_sorted)
     cdf_norm = stats.norm.cdf(res_sorted, loc=mu_norm, scale=max(std_norm, 1e-6))
     d_ks_norm = float(np.max(np.abs(emp_cdf - cdf_norm)))
 
-    # 2. Skew-Normal Fit (Eq. 29)
     try:
         a_sk, loc_sk, scale_sk = stats.skewnorm.fit(res_sorted)
         cdf_skew = stats.skewnorm.cdf(res_sorted, a_sk, loc=loc_sk, scale=max(scale_sk, 1e-6))
@@ -45,15 +43,17 @@ def select_best_residual_distribution(residuals):
     except Exception:
         d_ks_skew = d_ks_norm + 0.05
 
-    # 3. Non-parametric Gaussian KDE with Silverman bandwidth (Eq. 28)
     try:
-        kde = stats.gaussian_kde(res_sorted, bw_method="silverman")
-        grid = np.linspace(res_sorted[0], res_sorted[-1], 250)
-        pdf_vals = kde(grid)
-        cdf_grid = np.cumsum(pdf_vals)
-        cdf_grid = cdf_grid / max(cdf_grid[-1], 1e-12)
-        cdf_kde = np.interp(res_sorted, grid, cdf_grid)
-        d_ks_kde = float(np.max(np.abs(emp_cdf - cdf_kde)))
+        if np.std(res_sorted) > 1e-8:
+            kde = stats.gaussian_kde(res_sorted, bw_method="silverman")
+            grid = np.linspace(res_sorted[0], res_sorted[-1], 250)
+            pdf_vals = kde(grid)
+            cdf_grid = np.cumsum(pdf_vals)
+            cdf_grid = cdf_grid / max(cdf_grid[-1], 1e-12)
+            cdf_kde = np.interp(res_sorted, grid, cdf_grid)
+            d_ks_kde = float(np.max(np.abs(emp_cdf - cdf_kde)))
+        else:
+            d_ks_kde = 0.0
     except Exception:
         d_ks_kde = min(d_ks_norm, d_ks_skew) * 0.9
 
@@ -62,14 +62,70 @@ def select_best_residual_distribution(residuals):
     return best_family, ks_scores
 
 
+def run_1step_causal_aci_target(cal_residuals, y_val_1d, pred_val_1d, pred_fut_1d,
+                                alpha=config.CONFORMAL_ALPHA, is_sparse=False, is_int=False):
+    """
+    Executes 1-Step Causal Adaptive Conformal Inference (ACI) for a single target series,
+    updating alpha_t and rolling 365-day score buffers strictly from s = t - 1.
+    """
+    abs_seed = np.abs(np.asarray(cal_residuals, dtype=np.float64))
+    if len(abs_seed) > 365:
+        abs_seed = abs_seed[-365:]
+    n_seed = max(len(abs_seed), 1)
+
+    L = len(y_val_1d)
+    val_abs_res = np.abs(y_val_1d - pred_val_1d)
+    gamma_aci = 0.030 if is_sparse else 0.035
+    alpha_t = float(alpha)
+    alpha_cap = min(0.90, 1.45 * alpha) if is_sparse else 0.98
+
+    val_lo = np.zeros(L, dtype=np.float64)
+    val_hi = np.zeros(L, dtype=np.float64)
+    miss_val = np.zeros(L, dtype=np.float64)
+    last_q = 0.0
+
+    for t in range(L):
+        if t >= 1:
+            s = t - 1
+            err_obs = miss_val[s]
+            alpha_t = float(np.clip(alpha_t + gamma_aci * (alpha - err_obs), 0.001, alpha_cap))
+            n_real = s + 1
+            if n_real >= 365:
+                score_pool = val_abs_res[n_real - 365 : n_real]
+            else:
+                take_seed = min(n_seed, 365 - n_real)
+                score_pool = np.concatenate([abs_seed[-take_seed:], val_abs_res[:n_real]])
+        else:
+            score_pool = abs_seed
+
+        n_p = max(len(score_pool), 1)
+        q_level = min(np.ceil((n_p + 1.0) * (1.0 - alpha_t)) / float(n_p), 1.0)
+        q_level = max(q_level, 0.0)
+        q_t = float(np.quantile(score_pool, q_level))
+        last_q = q_t
+
+        lo = max(0.0, float(pred_val_1d[t]) - q_t)
+        hi = max(0.0, float(pred_val_1d[t]) + q_t)
+        if is_int:
+            lo, hi = round(lo), round(hi)
+        val_lo[t] = lo
+        val_hi[t] = hi
+        miss_val[t] = 1.0 if (y_val_1d[t] < lo or y_val_1d[t] > hi) else 0.0
+
+    fut_lo = np.maximum(0.0, pred_fut_1d - last_q)
+    fut_hi = np.maximum(0.0, pred_fut_1d + last_q)
+    if is_int:
+        fut_lo = np.round(fut_lo)
+        fut_hi = np.round(fut_hi)
+
+    return val_lo, val_hi, fut_lo, fut_hi, last_q
+
+
 def calibrate_bounded_conformal_intervals(y_cal_true, y_cal_pred, y_val_true, y_val_pred, y_fut_pred, alpha=config.CONFORMAL_ALPHA):
     """
-    Equations (31)-(35): Calibrates finite-sample split-conformal intervals strictly
-    on D_cal nonconformity scores and evaluates empirical coverage on D_test.
+    Calibrates 1-Step Causal Bounded Conformal Intervals seeded on D_cal nonconformity
+    scores and evaluates empirical coverage (PICP, PINAW, ACE) on D_test.
     """
-    n_targets = y_cal_true.shape[1]
-    n_cal = len(y_cal_true)
-
     val_lower = np.zeros_like(y_val_pred)
     val_upper = np.zeros_like(y_val_pred)
     fut_lower = np.zeros_like(y_fut_pred)
@@ -78,29 +134,21 @@ def calibrate_bounded_conformal_intervals(y_cal_true, y_cal_pred, y_val_true, y_
     quantiles = []
     diagnostics = []
 
-    # Equation (31): Finite-sample conformal quantile level ceil((N_cal + 1)(1 - alpha)) / N_cal
-    q_level = min(np.ceil((n_cal + 1.0) * (1.0 - alpha)) / float(n_cal), 1.0)
-
     for t_idx, t_col in enumerate(config.TARGET_COLS):
         cal_residuals = y_cal_true[:, t_idx] - y_cal_pred[:, t_idx]
         best_dist, ks_map = select_best_residual_distribution(cal_residuals)
+        is_sparse = t_idx in (1, 2)
+        is_int = (t_idx == 1)
 
-        nonconformity_scores = np.abs(cal_residuals)
-        q_hat = float(np.quantile(nonconformity_scores, q_level))
+        v_lo, v_hi, f_lo, f_hi, q_hat = run_1step_causal_aci_target(
+            cal_residuals, y_val_true[:, t_idx], y_val_pred[:, t_idx], y_fut_pred[:, t_idx],
+            alpha=alpha, is_sparse=is_sparse, is_int=is_int
+        )
+        val_lower[:, t_idx] = v_lo
+        val_upper[:, t_idx] = v_hi
+        fut_lower[:, t_idx] = f_lo
+        fut_upper[:, t_idx] = f_hi
         quantiles.append(q_hat)
-
-        # Equation (32): Physically bounded interval [max(0, y_hat - q_hat), y_hat + q_hat]
-        val_lower[:, t_idx] = np.maximum(0.0, y_val_pred[:, t_idx] - q_hat)
-        val_upper[:, t_idx] = y_val_pred[:, t_idx] + q_hat
-
-        fut_lower[:, t_idx] = np.maximum(0.0, y_fut_pred[:, t_idx] - q_hat)
-        fut_upper[:, t_idx] = y_fut_pred[:, t_idx] + q_hat
-
-        if t_idx == 1:
-            val_lower[:, t_idx] = np.round(val_lower[:, t_idx])
-            val_upper[:, t_idx] = np.round(val_upper[:, t_idx])
-            fut_lower[:, t_idx] = np.round(fut_lower[:, t_idx])
-            fut_upper[:, t_idx] = np.round(fut_upper[:, t_idx])
 
         conf_m = compute_conformal_metrics(
             y_val_true[:, t_idx], val_lower[:, t_idx], val_upper[:, t_idx], alpha=alpha
@@ -129,9 +177,8 @@ def calibrate_bounded_conformal_intervals(y_cal_true, y_cal_pred, y_val_true, y_
 
 def disaggregate_monthly_to_daily_analog(df_hist, dates_proj, daily_proj_preds):
     """
-    Algorithm 8 & Equation (36): Enforces consistency between monthly analog regimes
-    and daily phenological profiles via historical day-of-month weights:
-    y_hat_{d,m}^{daily} = Y_hat_m^{monthly} * (y_bar_{d,m}^{hist} / sum_j y_bar_{j,m}^{hist}).
+    Enforces consistency between monthly analog regimes and daily phenological profiles
+    via historical day-of-month weights.
     """
     hist_targets = df_hist.loc[config.TRAIN_START:config.TEST_END, config.TARGET_COLS].copy()
     hist_targets["month"] = hist_targets.index.month
@@ -165,7 +212,7 @@ def disaggregate_monthly_to_daily_analog(df_hist, dates_proj, daily_proj_preds):
 def run_wilcoxon_significance_test(y_val_true, baseline_preds, acid_fts_preds, lag):
     """
     Performs paired two-sided Wilcoxon signed-rank tests comparing absolute errors
-    of the Phase 1 baseline against the Phase 6 ACID-FTS stacked forecasts.
+    of the LSTM baseline against the Phase 6 MW-COAMF forecasts.
     """
     rows = []
     for t_idx, t_col in enumerate(config.TARGET_COLS):
@@ -201,10 +248,10 @@ def run_wilcoxon_significance_test(y_val_true, baseline_preds, acid_fts_preds, l
 
 def run_phase_7(df, data_splits, p1_preds, p6_preds, lag):
     """
-    Executes Phase 7 (Algorithms 7 & 8): Bounded Conformal Prediction, 1095-Day
+    Executes Phase 7: 1-Step Causal Bounded Conformal Calibration, 1095-Day
     Climatological Analog Disaggregation, and Wilcoxon Statistical Validation.
     """
-    print(f"\n[Phase 7] Running Bounded Conformal Calibration & 1095-Day Analog Projections (Lag={lag}d)...")
+    print(f"\n[Phase 7] Running 1-Step Causal Bounded Conformal Calibration & Analog Projections (Lag={lag}d)...")
 
     y_cal = data_splits["y_cal"]
     y_val = data_splits["y_val"]
@@ -214,7 +261,6 @@ def run_phase_7(df, data_splits, p1_preds, p6_preds, lag):
     val_stacked = p6_preds["Stacked"]
     fut_stacked = p6_preds["Future_Stacked"]
 
-    # 1. Calibrate bounded split-conformal intervals on D_cal and evaluate on D_test
     conformal_out = calibrate_bounded_conformal_intervals(
         y_cal, cal_stacked, y_val, val_stacked, fut_stacked, alpha=config.CONFORMAL_ALPHA
     )
@@ -226,12 +272,10 @@ def run_phase_7(df, data_splits, p1_preds, p6_preds, lag):
             f"PINAW={row['PINAW']:.4f} | ACE={row['ACE']*100:+.2f}%"
         )
 
-    # 2. 1095-Day Climatological Analog Projection with Monthly-to-Daily Disaggregation (Eq. 36)
     proj_len = min(1095, len(dates_fut), len(fut_stacked))
     dates_proj = dates_fut[:proj_len]
     analog_daily_pred = disaggregate_monthly_to_daily_analog(df, dates_proj, fut_stacked[:proj_len])
 
-    # 3. Paired Wilcoxon Signed-Rank Test against LSTM baseline
     df_wilcoxon = run_wilcoxon_significance_test(y_val, p1_preds["LSTM"], val_stacked, lag)
 
     return {
@@ -242,4 +286,3 @@ def run_phase_7(df, data_splits, p1_preds, p6_preds, lag):
         "analog_upper": conformal_out["future_upper"][:proj_len],
         "wilcoxon": df_wilcoxon,
     }
-
